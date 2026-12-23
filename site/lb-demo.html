@@ -1,0 +1,102 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Load Balancing Lab | DevOps Diploma</title><link rel="stylesheet" href="assets/style.css">
+<style>
+.lab-actions{display:flex;flex-wrap:wrap;gap:8px;margin:25px 0}
+.lab-actions button{font:inherit;cursor:pointer;border:0}
+.btn.ghost-dark{background:transparent;color:#087ca9;border:1px solid #a9d8ed}
+.tally{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin:20px 0}
+.tally div{background:#f2f8fc;border:1px solid #e0edf5;border-radius:10px;padding:16px;text-align:center}
+.tally b{display:block;font-size:2rem;color:#087ca9}
+.lab-log{background:#071c32;color:#d9f2f4;border-radius:12px;padding:18px 22px;font:.85rem/1.7 monospace;max-height:380px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.lab-log .err{color:#ff8a8a}.lab-log .ok{color:#4de0ce}
+</style></head><body>
+<header><div class="wrap nav"><a class="brand" href="index.html">DevOps<span>Diploma</span></a><nav><a href="index.html">Home</a><a href="about.html">Instructor</a><a href="contents.html">Contents</a><a href="contact.html">Contact</a><a class="active" href="lb-demo.html">LB Lab</a></nav></div></header>
+<main class="wrap page">
+<p class="eyebrow">NGINX LAB</p>
+<h1>Reverse Proxy &amp; Load Balancing</h1>
+<p class="lead">This page is static and served by Nginx. Every button calls the separate API server at <code id="api-base">api.…</code>, where Nginx load-balances the request to one of the Node.js backends. Watch which instance answers.</p>
+
+<div class="lab-actions">
+  <button class="btn" data-run="info">Send 1 request</button>
+  <button class="btn" data-run="burst">Send 20 requests</button>
+  <button class="btn ghost-dark" data-run="session">Session counter</button>
+  <button class="btn ghost-dark" data-run="slow">Slow request (12 s)</button>
+  <button class="btn ghost-dark" data-run="stream">Stream (SSE)</button>
+  <button class="btn ghost-dark" data-run="crash">Crash the answering node</button>
+  <button class="btn ghost-dark" data-run="clear">Clear</button>
+</div>
+
+<div class="tally" id="tally"></div>
+<div class="lab-log" id="log">Ready. Click a button…</div>
+
+<div class="note"><strong>Tip:</strong> open DevTools → Network and look at the <code>X-Backend</code> and <code>X-Upstream</code> response headers.</div>
+</main>
+<footer><div class="wrap foot"><span>© 2026 DevOps Diploma</span><span>Instructor: Madonna Zareef</span></div></footer>
+<script>
+const logEl = document.getElementById('log'), tallyEl = document.getElementById('tally');
+const tally = {};
+let first = true, warned = false;
+
+// The API lives on its own Nginx server block: api.<this host>.
+//   devops.local    -> api.devops.local
+//   localhost:8080  -> api.localhost:8080
+// Override with ?api=http://host:port if needed.
+const API = new URLSearchParams(location.search).get('api') || (() => {
+  const isIp = /^[\d.]+$/.test(location.hostname);
+  const host = isIp ? 'localhost' : location.hostname;
+  return `${location.protocol}//api.${host}${location.port ? ':' + location.port : ''}`;
+})();
+document.getElementById('api-base').textContent = API;
+function log(msg, cls = '') {
+  if (first) { logEl.textContent = ''; first = false; }
+  const line = document.createElement('div');
+  if (cls) line.className = cls;
+  line.textContent = `${new Date().toLocaleTimeString()}  ${msg}`;
+  logEl.prepend(line);
+}
+function count(name) {
+  tally[name] = (tally[name] || 0) + 1;
+  tallyEl.innerHTML = '';
+  for (const [k, v] of Object.entries(tally).sort()) {
+    const d = document.createElement('div');
+    d.innerHTML = `<b>${v}</b>`; d.append(k);
+    tallyEl.append(d);
+  }
+}
+async function call(path, opts) {
+  const t0 = performance.now();
+  try {
+    const r = await fetch(API + path, { cache: 'no-store', credentials: 'include', ...opts });
+    const ms = Math.round(performance.now() - t0);
+    const body = await r.json().catch(() => ({}));
+    const who = r.headers.get('X-Backend') || body.instance || 'nginx';
+    if (r.status === 404 && !r.headers.get('X-Backend') && !warned) {
+      warned = true;
+      log(`No backend answered. ${API} is not proxying to Node. Check the API server block's server_name.`, 'err');
+    }
+    if (r.ok) count(who);
+    log(`${r.status} ${path} → ${who} (${ms} ms) ${JSON.stringify(body.visits !== undefined ? { visits: body.visits, newSession: body.newSession } : body.error ? { error: body.error } : {})}`, r.ok ? 'ok' : 'err');
+    return body;
+  } catch (e) {
+    log(`ERR ${API}${path} ${e.message}`, 'err');
+    if (!warned) {
+      warned = true;
+      log(`Could not reach ${API}. Is Nginx running with the API server block, and does this name resolve (hosts file)? A CORS error in the DevTools console means this page's origin (${location.origin}) is missing from the $cors_origin map.`, 'err');
+    }
+  }
+}
+const actions = {
+  info: () => call('/api/info'),
+  burst: async () => { for (let i = 0; i < 20; i++) await call('/api/info'); },
+  session: () => call('/api/session'),
+  slow: () => { log('waiting… (Nginx proxy_read_timeout is 10 s → expect 504)'); return call('/api/slow?ms=12000'); },
+  crash: () => call('/api/crash', { method: 'POST' }),
+  clear: () => { for (const k in tally) delete tally[k]; tallyEl.innerHTML = ''; logEl.textContent = 'Cleared.'; first = true; },
+  stream: () => {
+    const es = new EventSource(API + '/api/stream', { withCredentials: true });
+    es.onmessage = e => { const d = JSON.parse(e.data); log(`SSE tick ${d.tick} from ${d.instance}`, 'ok'); if (d.tick >= 10) es.close(); };
+    es.onerror = () => { log('SSE stream closed'); es.close(); };
+  },
+};
+document.querySelectorAll('[data-run]').forEach(b => b.onclick = () => actions[b.dataset.run]());
+</script>
+</body></html>

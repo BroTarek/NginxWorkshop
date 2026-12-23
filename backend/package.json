@@ -1,0 +1,13 @@
+{
+  "name": "devops-diploma-backend",
+  "version": "1.0.0",
+  "description": "Zero-dependency Node.js backend for practising Nginx reverse proxy and load balancing",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
