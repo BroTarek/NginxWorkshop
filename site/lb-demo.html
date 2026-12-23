@@ -13,7 +13,7 @@
 <main class="wrap page">
 <p class="eyebrow">NGINX LAB</p>
 <h1>Reverse Proxy &amp; Load Balancing</h1>
-<p class="lead">This page is static and served by Nginx. Every button calls the separate API server at <code id="api-base">api.…</code>, where Nginx load-balances the request to one of the Node.js backends. Watch which instance answers.</p>
+<p class="lead">This page is static and served by Nginx. Every button calls <code>/api/…</code>, which Nginx forwards to one of the Node.js backends. Watch which instance answers.</p>
 
 <div class="lab-actions">
   <button class="btn" data-run="info">Send 1 request</button>
@@ -35,17 +35,6 @@
 const logEl = document.getElementById('log'), tallyEl = document.getElementById('tally');
 const tally = {};
 let first = true, warned = false;
-
-// The API lives on its own Nginx server block: api.<this host>.
-//   devops.local    -> api.devops.local
-//   localhost:8080  -> api.localhost:8080
-// Override with ?api=http://host:port if needed.
-const API = new URLSearchParams(location.search).get('api') || (() => {
-  const isIp = /^[\d.]+$/.test(location.hostname);
-  const host = isIp ? 'localhost' : location.hostname;
-  return `${location.protocol}//api.${host}${location.port ? ':' + location.port : ''}`;
-})();
-document.getElementById('api-base').textContent = API;
 function log(msg, cls = '') {
   if (first) { logEl.textContent = ''; first = false; }
   const line = document.createElement('div');
@@ -65,24 +54,18 @@ function count(name) {
 async function call(path, opts) {
   const t0 = performance.now();
   try {
-    const r = await fetch(API + path, { cache: 'no-store', credentials: 'include', ...opts });
+    const r = await fetch(path, { cache: 'no-store', ...opts });
     const ms = Math.round(performance.now() - t0);
     const body = await r.json().catch(() => ({}));
     const who = r.headers.get('X-Backend') || body.instance || 'nginx';
     if (r.status === 404 && !r.headers.get('X-Backend') && !warned) {
       warned = true;
-      log(`No backend answered. ${API} is not proxying to Node. Check the API server block's server_name.`, 'err');
+      log(`No backend answered. ${location.host} is not proxying /api/ to Node. Open the site through Nginx instead (http://localhost:8080 with Docker, or http://devops.local natively), not Live Server or file://.`, 'err');
     }
     if (r.ok) count(who);
     log(`${r.status} ${path} → ${who} (${ms} ms) ${JSON.stringify(body.visits !== undefined ? { visits: body.visits, newSession: body.newSession } : body.error ? { error: body.error } : {})}`, r.ok ? 'ok' : 'err');
     return body;
-  } catch (e) {
-    log(`ERR ${API}${path} ${e.message}`, 'err');
-    if (!warned) {
-      warned = true;
-      log(`Could not reach ${API}. Is Nginx running with the API server block, and does this name resolve (hosts file)? A CORS error in the DevTools console means this page's origin (${location.origin}) is missing from the $cors_origin map.`, 'err');
-    }
-  }
+  } catch (e) { log(`ERR ${path} ${e.message}`, 'err'); }
 }
 const actions = {
   info: () => call('/api/info'),
@@ -92,7 +75,7 @@ const actions = {
   crash: () => call('/api/crash', { method: 'POST' }),
   clear: () => { for (const k in tally) delete tally[k]; tallyEl.innerHTML = ''; logEl.textContent = 'Cleared.'; first = true; },
   stream: () => {
-    const es = new EventSource(API + '/api/stream', { withCredentials: true });
+    const es = new EventSource('/api/stream');
     es.onmessage = e => { const d = JSON.parse(e.data); log(`SSE tick ${d.tick} from ${d.instance}`, 'ok'); if (d.tick >= 10) es.close(); };
     es.onerror = () => { log('SSE stream closed'); es.close(); };
   },

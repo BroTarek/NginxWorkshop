@@ -1,23 +1,14 @@
 # DevOps Diploma – Nginx Reverse Proxy & Load Balancing Lab
 
-One Nginx instance, two **server blocks** on the same port, selected by hostname:
-
-| Server block | Hostnames | Job |
-|---|---|---|
-| Site | `devops.local`, `localhost` | Serves the static website from `site/` |
-| API | `api.devops.local`, `api.localhost` | Reverse proxy + load balancer to 3 Node.js backends |
+Nginx serves the static website directly and reverse-proxies `/api/*` to three
+Node.js backends, load-balancing between them.
 
 ```
- browser ──► Nginx :80 ─┬─ Host: devops.local ──────► site/ (static files)
-                        │
-                        └─ Host: api.devops.local ──┬─► node1 :3001
-                                                    ├─► node2 :3002
-                                                    └─► node3 :3003
+                       ┌──────────────► node1 :3001
+ browser ──► Nginx :80 ├──────────────► node2 :3002     /api/*  (proxied)
+             │         └──────────────► node3 :3003
+             └── /, /assets/*  → served from site/   (static)
 ```
-
-The page (`devops.local`) and the API (`api.devops.local`) are different
-origins, so the API server block sends **CORS** headers for the site's origin
-(see the `map $http_origin $cors_origin` block).
 
 ```
 site/            original website (unchanged) + lb-demo.html (interactive lab page)
@@ -35,9 +26,8 @@ docker-compose.yml
 
 ```bash
 docker compose up -d --build
-# site:  http://localhost:8080/lb-demo.html
-# API:   http://api.localhost:8080/api/info    (*.localhost needs no hosts entry)
-./scripts/hit.sh 30 http://api.localhost:8080
+# open http://localhost:8080  and  http://localhost:8080/lb-demo.html
+./scripts/hit.sh 30 http://localhost:8080
 ```
 
 Edit `nginx/docker.conf`, then apply it with:
@@ -63,13 +53,9 @@ sudo cp nginx/host.conf /etc/nginx/conf.d/devops-diploma.conf
 sudo rm -f /etc/nginx/sites-enabled/default     # Debian/Ubuntu: free up port 80
 sudo nginx -t && sudo systemctl reload nginx
 
-# 4. Name-based access: add this line to the client's hosts file (/etc/hosts)
-#    <server-ip>  devops.local api.devops.local
-./scripts/hit.sh 30 http://api.devops.local
+# 4. Name-based access: add "<server-ip> devops.local" to the client's hosts file
+./scripts/hit.sh 30 http://devops.local
 ```
-
-Open `http://devops.local/lb-demo.html`. On the Nginx machine itself,
-`http://localhost/lb-demo.html` also works and talks to `http://api.localhost`.
 
 Stop one backend with `./scripts/stop-backends.sh 2`, or all of them with `./scripts/stop-backends.sh`.
 
@@ -96,7 +82,7 @@ adds `X-Upstream` with the backend address. The access log records
 
 ## Lab exercises
 
-1. **Virtual hosts.** `curl -I http://localhost/api/info` gives 404, but `curl -I http://api.localhost/api/info` works. Same IP and port, so how does Nginx choose a server block? Try `curl -H "Host: api.devops.local" http://127.0.0.1/api/info`.
+1. **Static vs proxied.** `curl -I /index.html` has no `X-Backend` header, but `curl -I /api/info` does. Why?
 2. **Round robin.** Run `./scripts/hit.sh 30`. The counts should be equal.
 3. **Weights.** Add `weight=3` to node2 and run `hit.sh 30` again.
 4. **least_conn.** Enable it, then run several `/api/slow?ms=8000` requests in parallel alongside `hit.sh`.
@@ -108,5 +94,4 @@ adds `X-Upstream` with the backend address. The access log records
 10. **Retry on errors.** Add `http_500` to `proxy_next_upstream` and call `/api/error`. What changes in the log?
 11. **Streaming.** Remove `proxy_buffering off` from `/api/stream` and compare with `curl -N`.
 12. **Forwarded headers.** Remove the `proxy_set_header` lines and see what `/api/info` reports.
-13. **CORS.** Remove `localhost` from the `$cors_origin` map, open `http://localhost/lb-demo.html`, and read the browser console. Then compare `curl -H "Origin: http://evil.example" -I http://api.localhost/api/info`.
-14. **Extras:** `proxy_cache` for `/api/students`, HTTPS termination with a self-signed cert, rate limiting with `limit_req`.
+13. **Extras:** `proxy_cache` for `/api/students`, HTTPS termination with a self-signed cert, rate limiting with `limit_req`.
